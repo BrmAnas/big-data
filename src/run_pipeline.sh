@@ -25,7 +25,12 @@ run 01 src/01_ingest.py
 run 02 src/02_clean_spark.py
 run 03 src/03_run_analysis.py
 run 04 src/04_verify.py
-[[ "$ONLY" == "05" ]] && run 05 src/05_benchmark.py
+# benchmark en deux processus : pandas/DuckDB puis Spark, pour ne jamais avoir la JVM et
+# les DataFrames pandas en mémoire en même temps (le service a été tué deux fois : OOMKilled)
+if [[ "$ONLY" == "05" ]]; then
+  run 05 src/05_benchmark.py --engines pandas duckdb
+  ONLY=05b; run 05b src/05_benchmark.py --engines spark
+fi
 
 # copie des journaux sur S3 (via s3fs : le client mc n'est pas installé sur l'Onyxia Adaltas)
 if [[ -z "${LOCAL_BASE:-}" ]]; then

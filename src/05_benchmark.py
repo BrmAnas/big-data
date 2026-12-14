@@ -35,7 +35,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--scales", type=int, nargs="+", default=[1, 10, 100])
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--no-spark", action="store_true")
+    ap.add_argument("--engines", nargs="+", default=["pandas", "duckdb", "spark"],
+                    help="moteurs à mesurer ; lancer Spark dans un processus séparé limite la mémoire")
     a = ap.parse_args()
     fs = config.filesystem()
     work = tempfile.mkdtemp(prefix="bench_")
@@ -47,10 +48,10 @@ def main():
     raw_bytes = open(raw_local, "rb").read()
     header, body = raw_bytes.split(b"\n", 1)
     n_base = body.count(b"\n")
-    duckdb.sql("SET memory_limit='400MB'; SET threads=2")
+    duckdb.sql("SET memory_limit='300MB'; SET threads=2")
 
     spark = None
-    if not a.no_spark:
+    if "spark" in a.engines:
         from spark_session import get_spark
         spark = get_spark("bdp-05-benchmark", local=True)  # même machine que pandas/DuckDB
 
@@ -85,8 +86,9 @@ def main():
         def duck_pq():
             return duckdb.sql(q.format(f"read_parquet('{pq}')")).fetchall()
 
-        tests = [("pandas", "csv", pandas_csv), ("pandas", "parquet", pandas_pq),
-                 ("duckdb", "csv", duck_csv), ("duckdb", "parquet", duck_pq)]
+        tests = [t for t in [("pandas", "csv", pandas_csv), ("pandas", "parquet", pandas_pq),
+                             ("duckdb", "csv", duck_csv), ("duckdb", "parquet", duck_pq)]
+                 if t[0] in a.engines]
         if spark:
             def spark_csv():
                 return (spark.read.option("header", True).option("sep", ";").csv("file://" + csv)
@@ -106,10 +108,14 @@ def main():
             os.remove(f_)
 
     res = pd.DataFrame(rows)
+    bench_key = config.strip_scheme(config.path("reports", "benchmark.csv"))
+    if fs.exists(bench_key):  # fusion avec les moteurs mesurés par un autre processus
+        old = pd.read_csv(fs.open(bench_key))
+        res = pd.concat([old[~old["engine"].isin(a.engines)], res], ignore_index=True)
     meta = {"run_at": dt.datetime.now().astimezone().isoformat(), "host": platform.node(),
             "cpu": os.cpu_count(), "reps": a.reps}
     print(meta)
-    with fs.open(config.strip_scheme(config.path("reports", "benchmark.csv")), "w") as f:
+    with fs.open(bench_key, "w") as f:
         res.to_csv(f, index=False)
     with fs.open(config.strip_scheme(config.path("reports", "benchmark_meta.json")), "w") as f:
         json.dump(meta, f, indent=2)
