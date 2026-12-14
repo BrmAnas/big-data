@@ -16,7 +16,20 @@ def get_spark(app: str, local: bool = False) -> SparkSession:
     les moteurs sur une seule machine et lire des fichiers du disque local)."""
     # ANSI désactivé : une date ou un nombre mal formé devient NULL au lieu de faire échouer le job
     b = SparkSession.builder.appName(app).config("spark.sql.ansi.enabled", "false")
+    if os.environ.get("SPARK_LOCAL") == "1":
+        local = True  # repli : Spark en mode local dans le service, sans exécuteurs Kubernetes
     if not config.LOCAL_BASE and not local:
+        # Exécuteurs Kubernetes : le quota Onyxia (onyxia-quota) exige des limites CPU/mémoire
+        # explicites sur chaque pod, sinon la création des exécuteurs est refusée (403).
+        b = (
+            b.config("spark.executor.instances", os.environ.get("SPARK_EXECUTORS", "2"))
+            .config("spark.executor.cores", "1")
+            .config("spark.executor.memory", "1g")
+            .config("spark.kubernetes.executor.request.cores", "500m")
+            .config("spark.kubernetes.executor.limit.cores", "1")
+            .config("spark.dynamicAllocation.enabled", "false")
+        )
+    if not config.LOCAL_BASE:  # accès S3 (aussi en mode local, pour lire le bucket)
         b = (
             b.config("spark.hadoop.fs.s3a.endpoint", config.s3_endpoint())
             .config("spark.hadoop.fs.s3a.path.style.access", "true")
