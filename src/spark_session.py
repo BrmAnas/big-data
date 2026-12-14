@@ -45,7 +45,13 @@ def get_spark(app: str, local: bool = False) -> SparkSession:
                 )
             )
     if config.LOCAL_BASE or local:
-        b = b.master("local[*]").config("spark.sql.shuffle.partitions", "4")
+        # Mode local dans le service VS Code : mémoire du driver bornée, sinon le pod du
+        # service (limite ~2 Gi) est tué par Kubernetes (OOMKilled) et la session se coupe.
+        b = (
+            b.master(os.environ.get("SPARK_MASTER_LOCAL", "local[2]"))
+            .config("spark.driver.memory", os.environ.get("SPARK_DRIVER_MEMORY", "600m"))
+            .config("spark.sql.shuffle.partitions", "4")
+        )
     spark = b.getOrCreate()
     spark.sparkContext.setLogLevel("WARN")
     return spark
