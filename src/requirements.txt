@@ -1,0 +1,8 @@
+# Déjà présents dans les images Onyxia *-pyspark, sauf duckdb (pip install -r src/requirements.txt)
+pyspark>=3.5,<4.1
+duckdb>=1.1
+pandas>=2.0
+pyarrow>=14
+s3fs>=2023.12
+requests>=2.31
+matplotlib>=3.8
