@@ -1,5 +1,5 @@
-# Déjà présents dans les images Onyxia *-pyspark, sauf duckdb (pip install -r src/requirements.txt)
-pyspark>=3.5,<4.1
+# PySpark n'est PAS listé : on utilise la version fournie par le service Onyxia
+# (vscode-pyspark), alignée sur le Spark installé dans l'image. La réinstaller casse Spark.
 duckdb>=1.1
 pandas>=2.0
 pyarrow>=14

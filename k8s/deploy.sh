@@ -10,7 +10,8 @@ STEP_NAME="$(echo "$STEP" | tr '_' '-')"
 BUCKET="${BUCKET:-$(python3 -c 'import sys; sys.path.insert(0,"src"); import config; print(config.BUCKET)')}"
 export STEP STEP_NAME BUCKET
 
-echo "namespace=$(kubectl config view --minify -o jsonpath='{..namespace}') bucket=$BUCKET date=$(date '+%F %T %Z')"
+NS="$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)"
+echo "=== namespace=$NS | bucket=$BUCKET | $(TZ=Europe/Paris date '+%F %T %Z') ==="
 
 # 1. code source -> ConfigMap
 kubectl create configmap bdp-src --from-file=src/ --dry-run=client -o yaml | kubectl apply -f -

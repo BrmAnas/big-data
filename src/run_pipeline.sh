@@ -4,6 +4,7 @@
 # Reprise : relancer le script, ou une seule étape (ex : ./src/run_pipeline.sh 03). Chaque étape
 # écrase sa sortie (mode overwrite) : une relance est donc sans effet de bord.
 set -euo pipefail
+export TZ="${TZ:-Europe/Paris}"   # heure de Paris dans les traces (comme l'horloge des captures)
 cd "$(dirname "$0")/.."
 mkdir -p logs
 ONLY="${1:-}"
