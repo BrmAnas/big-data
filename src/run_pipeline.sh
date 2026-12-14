@@ -26,7 +26,16 @@ run 03 src/03_run_analysis.py
 run 04 src/04_verify.py
 [[ "$ONLY" == "05" ]] && run 05 src/05_benchmark.py
 
-# copie des journaux sur S3 (mc est installé dans les services Onyxia)
-if [[ -z "${LOCAL_BASE:-}" ]] && command -v mc >/dev/null; then
-  mc cp --recursive logs/ "s3/${BUCKET:-$(python3 -c 'import sys; sys.path.insert(0,"src"); import config; print(config.BUCKET)')}/bigdata_project/reports/logs/"
+# copie des journaux sur S3 (via s3fs : le client mc n'est pas installé sur l'Onyxia Adaltas)
+if [[ -z "${LOCAL_BASE:-}" ]]; then
+  python3 - <<'PY'
+import glob, sys
+sys.path.insert(0, "src")
+import config
+fs = config.filesystem()
+dest = config.strip_scheme(config.path("reports", "logs"))
+for f in glob.glob("logs/*.log"):
+    fs.put(f, f"{dest}/{f.split('/')[-1]}")
+print(f"[logs] copiés vers s3://{dest}/")
+PY
 fi

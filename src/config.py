@@ -12,14 +12,14 @@ Variables surchargeables :
 import os
 
 def _default_bucket() -> str:
-    """Sur Onyxia le namespace Kubernetes s'appelle user-<idep> et le bucket <idep>."""
+    """Sur l'Onyxia Adaltas, le bucket porte le nom du namespace : user-<login>-ece.
+    (VAULT_TOP_DIR contient la même valeur.) Surchargeable par la variable BUCKET."""
+    if os.environ.get("VAULT_TOP_DIR"):
+        return os.environ["VAULT_TOP_DIR"]
     try:
-        ns = open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read().strip()
-        if ns.startswith("user-"):
-            return ns[len("user-"):]
+        return open("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read().strip()
     except OSError:
-        pass
-    return os.environ.get("USER", "idep")
+        return os.environ.get("USER", "local")
 
 
 BUCKET = os.environ.get("BUCKET") or _default_bucket()
@@ -55,7 +55,7 @@ def path(zone: str, name: str = "", scheme: str = "s3") -> str:
 
 
 def s3_endpoint() -> str:
-    ep = os.environ.get("AWS_S3_ENDPOINT", "minio.lab.sspcloud.fr")
+    ep = os.environ.get("AWS_S3_ENDPOINT", "s3.seaweedfs.adm.adaltas.cloud")
     return ep if ep.startswith("http") else f"https://{ep}"
 
 
@@ -65,7 +65,9 @@ def filesystem():
         import fsspec
         return fsspec.filesystem("file")
     import s3fs
-    return s3fs.S3FileSystem(client_kwargs={"endpoint_url": s3_endpoint()})
+    # adressage « path » : requis par les S3 compatibles hors AWS (MinIO, SeaweedFS…)
+    return s3fs.S3FileSystem(client_kwargs={"endpoint_url": s3_endpoint()},
+                             config_kwargs={"s3": {"addressing_style": "path"}})
 
 
 def strip_scheme(p: str) -> str:
