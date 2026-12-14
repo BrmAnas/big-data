@@ -7,6 +7,7 @@ Usage : python src/02_clean_spark.py
 """
 import datetime as dt
 import json
+import math
 import time
 
 from pyspark.sql import functions as F
@@ -89,10 +90,28 @@ def main():
     )
     q["r5_invalid_arrondissement"] = df2.filter(F.col("arrondissement").isNull()).count()
 
-    # R6 — coordonnées manquantes ou hors de Paris -> mises à NULL (ligne conservée)
-    df2 = df2.withColumn("lon", F.col("coord_x").cast("double")).withColumn("lat", F.col("coord_y").cast("double"))
+    # R6 — coordonnées. Depuis 2022, la source publie coord_x/coord_y en Lambert-93
+    # (EPSG:2154, en mètres, ex. 652975 / 6860042) au lieu de WGS84 (degrés) : on les
+    # reprojette en WGS84 (inverse de la projection conique conforme de Lambert, en
+    # expressions Spark natives, sans UDF). Restent mises à NULL celles hors de Paris.
+    x = F.col("coord_x").cast("double")
+    y = F.col("coord_y").cast("double")
+    is_l93 = x > 100000
+    q["r6a_lambert93_reprojected"] = df2.filter(is_l93).count()
+    n_, c_, xs, ys = 0.7256077650, 11754255.426, 700000.0, 12655612.050
+    e_, lon0 = 0.08181919106, math.radians(3.0)
+    dx, dy = x - xs, y - ys
+    lon_l93 = F.degrees(F.lit(lon0) + F.atan(dx / -dy) / n_)
+    iso = -F.log(F.sqrt(dx * dx + dy * dy) / c_) / n_           # latitude isométrique
+    # ((1+e·sinφ)/(1-e·sinφ))^(e/2) = exp(e·atanh(e·sinφ)) : φ n'apparaît qu'une fois par
+    # itération, l'expression reste compacte (pas d'explosion du code généré par Spark)
+    phi = 2 * F.atan(F.exp(iso)) - math.pi / 2
+    for _ in range(6):                                          # convergence en ~4 itérations
+        phi = 2 * F.atan(F.exp(iso + e_ * F.atanh(e_ * F.sin(phi)))) - math.pi / 2
+    df2 = (df2.withColumn("lon", F.when(is_l93, lon_l93).otherwise(x))
+              .withColumn("lat", F.when(is_l93, F.degrees(phi)).otherwise(y)))
     in_paris = F.col("lat").between(LAT_MIN, LAT_MAX) & F.col("lon").between(LON_MIN, LON_MAX)
-    q["r6_coords_missing_or_outside_paris"] = df2.filter(~in_paris | F.col("lat").isNull() | F.col("lon").isNull()).count()
+    q["r6b_coords_missing_or_outside_paris"] = df2.filter(~in_paris | F.col("lat").isNull() | F.col("lon").isNull()).count()
     df2 = df2.withColumn("lat", F.when(in_paris, F.col("lat"))).withColumn("lon", F.when(in_paris, F.col("lon")))
 
     # R7 — dates : fin < début -> durée mise à NULL
