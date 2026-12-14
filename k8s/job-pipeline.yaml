@@ -1,0 +1,48 @@
+# Job Kubernetes qui exécute une étape Python du pipeline dans le namespace Onyxia (user-<idep>).
+# Le code vient d'un ConfigMap (bdp-src) créé à partir de src/ ; les identifiants S3 viennent
+# du Secret bdp-s3 (créé à partir des variables du service Onyxia). Voir k8s/deploy.sh.
+#   STEP=01_ingest  -> ingestion de la source vers raw/
+#   STEP=04_verify  -> vérification indépendante (DuckDB) après les étapes Spark
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bdp-${STEP_NAME}
+  labels:
+    app: bigdata-project
+    step: "${STEP_NAME}"
+spec:
+  backoffLimit: 2                 # relance automatique en cas d'échec (2 essais de plus)
+  ttlSecondsAfterFinished: 86400  # le pod reste visible 24 h pour les captures
+  template:
+    metadata:
+      labels:
+        app: bigdata-project
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: step
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - >
+              echo "=== $(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace) | $(date '+%Y-%m-%d %H:%M:%S %Z') | step ${STEP} ===" &&
+              pip install --quiet --no-cache-dir requests s3fs duckdb pandas pyarrow &&
+              cd /src && python ${STEP}.py
+          env:
+            - name: BUCKET
+              value: "${BUCKET}"
+            - name: TZ
+              value: Europe/Paris
+          envFrom:
+            - secretRef:
+                name: bdp-s3
+          resources:
+            requests: {cpu: "250m", memory: "512Mi"}
+            limits: {cpu: "1", memory: "1Gi"}
+          volumeMounts:
+            - name: src
+              mountPath: /src
+      volumes:
+        - name: src
+          configMap:
+            name: bdp-src
