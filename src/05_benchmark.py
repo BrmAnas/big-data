@@ -42,7 +42,12 @@ def main():
 
     with fs.open(config.strip_scheme(config.path("raw", "_latest.json"))) as f:
         raw_key = json.load(f)["s3_path"]
-    base = pd.read_csv(fs.open(raw_key), sep=";", dtype=str)
+    raw_local = os.path.join(work, "raw.csv")
+    fs.get(raw_key, raw_local)
+    raw_bytes = open(raw_local, "rb").read()
+    header, body = raw_bytes.split(b"\n", 1)
+    n_base = body.count(b"\n")
+    duckdb.sql("SET memory_limit='400MB'; SET threads=2")
 
     spark = None
     if not a.no_spark:
@@ -51,11 +56,17 @@ def main():
 
     rows = []
     for k in a.scales:
-        df = pd.concat([base] * k, ignore_index=True)
+        # fichiers ×k générés en flux (sans tout charger en mémoire : le service est
+        # limité à ~2 Gi et a déjà été tué une fois par manque de mémoire)
         csv = os.path.join(work, f"x{k}.csv")
         pq = os.path.join(work, f"x{k}.parquet")
-        df.to_csv(csv, sep=";", index=False)
-        df.to_parquet(pq, index=False)
+        with open(csv, "wb") as f:
+            f.write(header + b"\n")
+            for _ in range(k):
+                f.write(body if body.endswith(b"\n") else body + b"\n")
+        duckdb.sql(f"COPY (SELECT * FROM read_csv('{csv}', delim=';', header=true, all_varchar=true)) "
+                   f"TO '{pq}' (FORMAT parquet)")
+        n_rows = n_base * k
         sizes = {"csv": os.path.getsize(csv), "parquet": os.path.getsize(pq)}
 
         def pandas_csv():
@@ -88,9 +99,11 @@ def main():
         for engine, fmt, fn in tests:
             fn()  # échauffement (JVM, cache disque)
             s = timeit(fn, a.reps)
-            rows.append({"scale": k, "rows": len(df), "engine": engine, "format": fmt,
+            rows.append({"scale": k, "rows": n_rows, "engine": engine, "format": fmt,
                          "file_mb": round(sizes[fmt] / 1e6, 2), "median_s": round(s, 4)})
             print(rows[-1])
+        for f_ in (csv, pq):  # libère le disque avant le volume suivant
+            os.remove(f_)
 
     res = pd.DataFrame(rows)
     meta = {"run_at": dt.datetime.now().astimezone().isoformat(), "host": platform.node(),
